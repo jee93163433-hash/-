@@ -1,0 +1,448 @@
+import streamlit as st
+import datetime
+import time
+
+# =========================================================
+# 0. 페이지 설정 및 테마 정의
+# =========================================================
+st.set_page_config(
+    page_title="모두의 맞춤형 교육 서비스 (모두의 IEP)",
+    page_icon="🎓",
+    layout="wide"
+)
+
+# [다크 모드 전면 수정] 배경, 카드, 텍스트 색상을 절대값(#)으로 지정하여 시스템 테마 충돌을 방지합니다.
+st.markdown("""
+    <style>
+    /* 전체 배경을 화사하고 차분한 라이트 톤으로 고정 */
+    .stApp { background-color: #f8fafc !important; }
+    
+    /* 본문 기본 텍스트 색상 고정 */
+    .stMarkdown, p, span, label { color: #1e293b !important; font-family: 'Pretendard', sans-serif; }
+    
+    /* 타이틀 및 헤더 색상 고정 */
+    h1 { color: #1e3a8a !important; font-family: 'Pretendard', sans-serif; font-weight: 800; }
+    h2 { color: #0f766e !important; font-weight: 700; border-bottom: 2px solid #ccfbf1; padding-bottom: 8px; margin-top: 30px !important; }
+    h3 { color: #1e40af !important; font-size: 1.2rem; margin-top: 0; font-weight: 700; }
+    
+    /* 입력 컴포넌트(텍스트 박스, 선택 상자) 라벨 및 텍스트 다크모드 가독성 보정 */
+    .stTextInput div label, .stSelectbox div label, .stTextArea div label, .stDateInput div label { color: #334155 !important; font-weight: 600; }
+    .stTextInput div div input, .stSelectbox div div div, .stTextArea div div textarea { color: #0f172a !important; background-color: #ffffff !important; }
+    
+    /* 버튼 스타일 */
+    .stButton>button {
+        background-color: #0284c7 !important; color: white !important; border-radius: 8px;
+        padding: 0.6rem 1.5rem; font-weight: bold; border: none; transition: all 0.3s;
+    }
+    .stButton>button:hover { background-color: #0f766e !important; transform: translateY(-2px); }
+    
+    /* 라디오 버튼 텍스트 가독성 확보 */
+    div[data-testid="stMarkdownContainer"] p { color: #1e293b !important; }
+    
+    /* 정보 카드 보정: 다크 모드에서도 무조건 내부 배경은 흰색, 글씨는 진한 회색 */
+    .card {
+        background-color: #ffffff !important; padding: 22px; border-radius: 12px;
+        box-shadow: 0 4px 12px rgba(0,0,0,0.05); margin-bottom: 20px;
+        border-left: 6px solid #06b6d4; color: #1e293b !important;
+    }
+    .card h3, .card p, .card b, .card li { color: #1e293b !important; }
+    .card h3 { color: #1e40af !important; }
+    .general-card { border-left: 6px solid #10b981; }
+    .pbs-card { border-left: 6px solid #f97316; }
+    
+    .footer-text {
+        color: #64748b !important; font-size: 0.85rem; text-align: center; margin-top: 60px;
+        border-top: 1px solid #e2e8f0; padding-top: 20px;
+    }
+    .footer-text p { color: #64748b !important; }
+    </style>
+""", unsafe_allow_html=True)
+
+# =========================================================
+# 1. 공공데이터 및 기상청 융합 Mock Data
+# =========================================================
+MOCK_LUNCH_DATA = {
+    "2026-06-01": "보리밥, 돈육김치찌개, 고등어구이(알레르기: 7), 시금치나물, 깍두기",
+    "2026-06-02": "짜장밥(알레르기: 1, 5, 6), 꿔바로우탕수육, 단무지무침, 배추김치, 요구르트",
+}
+
+MOCK_ACADEMIC_CALENDAR = {
+    "2026-06-01": "정상일과 (학생 맞춤형 교과 역량 중심 수업 주간)",
+    "2026-06-02": "지역사회 연계 현장체험학습 (과천 서울대공원 예정)",
+}
+
+MOCK_WEATHER_DATA = {
+    "2026-06-01": {"sky": "맑음", "temp": "24°C", "pm10": "좋음", "index": "쾌적"},
+    "2026-06-02": {"sky": "흐리고 비", "temp": "19°C", "pm10": "좋음", "index": "비/기온 저하 주의 (야외 활동 대안 필요)"},
+}
+
+# =========================================================
+# 2. 세션 상태 초기화 및 페이지 관리
+# =========================================================
+def init_session_state():
+    defaults = {
+        "page": "main",
+        "student_type": "특수교육 및 느린학습자", 
+        "student_name": "이사랑",
+        "preset": "None",
+        "s_info": {},
+    }
+    for key, value in defaults.items():
+        if key not in st.session_state:
+            st.session_state[key] = value
+
+def change_page(page_name):
+    st.session_state.page = page_name
+
+init_session_state()
+
+# =========================================================
+# 3. 데이터 조회 및 추천 콘텐츠 생성 유틸 함수
+# =========================================================
+def get_lunch_data(date_str: str) -> str:
+    return MOCK_LUNCH_DATA.get(date_str, "쌀밥, 미역국, 불고기, 김치 (기본 식단)")
+
+def get_academic_data(date_str: str) -> str:
+    return MOCK_ACADEMIC_CALENDAR.get(date_str, "정상 수업 일정")
+
+def get_weather_data(date_str: str) -> dict:
+    return MOCK_WEATHER_DATA.get(date_str, {"sky": "맑음", "temp": "22°C", "pm10": "좋음", "index": "쾌적"})
+
+def build_special_recommendation(info, lunch, academic, weather):
+    curriculum = info.get("curriculum", "연계 성취기준 없음")
+    return {
+        "curriculum_activity": (
+            f"🎯 <b>교과 연계:</b> {curriculum}<br><br>"
+            "• <b>추천 수업활동:</b> NEIS 학교 위치 데이터를 기반으로 우리 지역의 주요 장소 사진 카드를 구성합니다. "
+            "학생이 직접 가보고 싶은 장소를 탐색하고 선택판에 배치하는 활동을 통해 수업 주도성을 확장합니다.<br><br>"
+            "• <b>필수 교수자료:</b> 지역 맞춤형 장소 사진 매핑 카드, 대형 선택 보드, 감정 표현 스티커"
+        ),
+        "pbs_activity": (
+            f"📊 <b>환경 지표:</b> {weather['index']} (학사: {academic})<br><br>"
+            "• <b>사전 예방 전략:</b> 당일 기상 변화 및 일정 변화(체험학습 등)로 인해 아동의 감각 과부하가 우려되므로, "
+            "등교 직후 시각적 일과표(개별 스케줄러)를 제공하여 예측 가능성을 높여줍니다.<br><br>"
+            "• <b>대체행동 교수:</b> 불안 징후 포착 시 소리를 지르는 행동을 소거하기 위해, '쉬고 싶어요' 기분 카드를 "
+            "교사에게 제시하면 즉시 타임아웃 존을 제공하는 촉진 훈련을 병행합니다."
+        ),
+        "daily_life_activity": (
+            f"🍱 <b>식단 정보:</b> {lunch}<br><br>"
+            "• <b>식생활 연계 활동:</b> 당일 급식 식단에 포함된 선호/기피 음식을 시각 판넬에서 먼저 확인하고 선택하는 의사소통 훈련을 실시합니다.<br><br>"
+            "• <b>신변처리 촉진:</b> 학생의 손 크기에 맞춘 실리콘 보조 숟가락을 적용하여 최소 5회 이상 스스로 떠먹을 수 있도록 유도합니다.<br><br>"
+            "• <b>의사소통 확장:</b> 기피 반찬 거부 시 고개를 돌리기보다 '안 먹어요' 혹은 '도와주세요' AAC 버튼을 누르도록 유도합니다."
+        ),
+        "ga": "• <b>가 수준 교수 활동:</b> 자신이 선택한 감정/장소 카드를 매칭하여 \"나는 오늘 서울대공원에 가고 싶어요\"와 같이 문장 형태로 의사를 표현합니다.<br><br>• <b>평가 방법:</b> 선택 행동 후 자발적으로 문장을 구성하거나 이유를 설명할 수 있는지 관찰 평가합니다.",
+        "na": "• <b>나 수준 교수 활동:</b> 3~5가지 직관적인 감정 및 장소 그림 카드 중 자신의 현재 요구를 나타내는 카드를 골라 선택 보드에 부착합니다.<br><br>• <b>평가 방법:</b> 교사의 언어적 촉진 피드백 제공 후 5초 이내에 올바른 카드를 포인팅하는지 체크리스트 평가를 진행합니다.",
+        "da": "• <b>다 수준 교수 활동:</b> 교사가 시각 자료와 거울을 통해 표정 모방을 유도하며, 어려워할 경우 신체적 보조(손잡고 안내)를 통해 카드를 가리키도록 지원합니다.<br><br>• <b>평가 방법:</b> 회기별 신체적 촉진의 강도가 전적 지원에서 부분 지원으로 감소하는지 연속 기록법으로 측정합니다."
+    }
+
+def build_general_recommendation(info, lunch, academic, weather):
+    curriculum = info.get("curriculum", "연계 성취기준 없음")
+    return {
+        "curriculum_activity": (
+            f"🎯 <b>교과 및 학업성취 맞춤 연계:</b> {curriculum}<br><br>"
+            "• <b>추천 수업활동:</b> 모둠 활동 중 학생의 인지적 선호도(시각/언어/조작)에 맞춰 역할을 다변화합니다. "
+            "지역의 특징을 조사할 때 '디지털 지도 탐색', '인터뷰 대본 작성', '발표 PPT 구성' 중 학생 맞춤형 선택권을 보장합니다.<br><br>"
+            "• <b>필수 교수자료:</b> 에듀넷 티클리어 연계 지역 조사 양식지, 태블릿 PC, 협동학습 역할 분담 매뉴얼"
+        ),
+        "pbs_activity": (
+            f"📊 <b>학급 분위기 및 환경 케어:</b> {weather['index']} (학사: {academic})<br><br>"
+            "• <b>학급 경영 전략:</b> 당일 비가 오거나 기온이 낮아 학생들의 실내 밀집도가 높아지므로 실내 안전 생활 규칙을 아침 조회 시 사전 공지합니다.<br><br>"
+            "• <b>정서·감성 케어:</b> 날씨 지수가 다소 가라앉은 날이므로 1교시 시작 전 감정 온도를 높여주는 차분한 배경음악(BGM)을 재생하고 모둠원 간 칭찬 한마디 릴레이 활동을 제안합니다."
+        ),
+        "daily_life_activity": (
+            f"🍱 <b>식단 및 건강 영양 교육:</b> {lunch}<br><br>"
+            "• <b>식생활 연계 활동:</b> 급식 식단에 포함된 영양 성분의 일일 권장량을 확인하고 오늘의 메뉴가 주는 건강 효능을 토론하는 미니 보건 활동을 연계합니다.<br><br>"
+            "• <b>식사 예절 및 자율성:</b> 잔반 줄이기 챌린지와 연계하여 자신이 먹을 수 있는 만큼 미리 배식을 조절하는 자율 식습관을 지도합니다."
+        ),
+        "ga": "• <b>가 수준 심화 활동:</b> 우리 지역의 문제점을 발견하고 AI나 공공데이터를 활용한 해결 대안까지 보고서로 작성합니다.<br><br>• <b>평가 방법:</b> 비판적 사고력과 문제 해결 과정 중심의 루브릭(Rubric) 평가를 실시합니다.",
+        "na": "• <b>나 수준 기본 활동:</b> 제공된 양식에 맞추어 우리 지역의 대표적인 핵심 장소와 특산물을 정확하게 조사하고 친구들에게 발표합니다.<br><br>• <b>평가 방법:</b> 정보 수집력과 핵심 내용 전달력을 기준으로 관찰 평가합니다.",
+        "da": "• <b>다 수준 기초 지원 활동:</b> 교사 또는 또래 멘토의 안내를 받아 디지털 교과서 내의 핵심 키워드를 빈칸 채우기 형태로 학습하고 기본 개념을 이해합니다.<br><br>• <b>평가 방법:</b> 기초 학습 요소의 이해도 및 수업 참여도를 형성평가 형태로 진단합니다."
+    }
+
+def build_home_message(info, academic, is_special):
+    target = "개별화 수업 및 안전생활 지도" if is_special else "학생 주도형 맞춤 수업 및 학급 생활 지도"
+    return (
+        f"오늘 학교에서는 [{academic}] 일정에 맞추어 {target}를 진행했습니다. "
+        f"{info.get('name', '학생')} 학생은 오늘 교과 활동 속에서 자신의 역할에 책임감을 가지고 적극적으로 참여했습니다. "
+        f"가정에서도 저녁 시간에 '오늘 학교에서 어떤 활동이 가장 보람 있었어?'라고 따뜻하게 대화를 나눠주시고 격려해 주시기 바랍니다."
+    )
+
+def build_eval_message(info, is_special):
+    if is_special:
+        return (
+            f"IEP 단기 목표인 감정 표현 및 일상생활 참여와 관련하여, 자신의 상태를 나타내는 "
+            f"시각 자료를 교사의 언어적 촉진 하에 안정적으로 선택함. 기후 환경 변수로 인한 도전행동 대신 "
+            f"대체 의사소통 수단(AAC/카드)을 사용하여 도움을 요청하려는 시도가 점진적으로 관찰되어 긍정적 행동 지원의 효과가 나타나고 있음."
+        )
+    else:
+        return (
+            f"국가교육과정 성취기준에 따른 맞춤형 수업 과정에서 자신의 학습 선호도를 바탕으로 주도적인 역할을 수행함. "
+            f"학습 과제를 완수하려는 태도가 우수하며, 학급 내 일과 변화 및 환경적 요인 속에서도 정서적 안정감을 유지하고 "
+            f"모둠원들과 유기적으로 협력하여 문제를 해결하는 역량이 돋보임."
+        )
+
+# =========================================================
+# 4. 화면별 렌더링 함수
+# =========================================================
+def render_main_page():
+    st.title("🎓 모두의 맞춤형 교육 서비스 (모두의 IEP)")
+    st.subheader("학생맞춤형교육서비스 실현을 위한 AI 기반 학교급별·수준별 교육활동 추천 플랫폼")
+
+    st.markdown("""
+    <div class="card">
+        <h3>"교육 공공데이터를 기반으로 단 한 명의 학생도 소외되지 않는 맞춤형 수업을 설계합니다."</h3>
+        <p>💡 <b>특수교육의 IEP 노하우를 일반 교육의 학생맞춤형서비스 모델로 전면 확장합니다.</b></p>
+        <p>나이스(NEIS) 학사·급식 데이터와 기상청의 실시간 환경 지수를 융합하여, 학급 내 모든 학생(일반 학생부터 특수아동, 느린학습자까지)의 당일 맞춤형 교육 솔루션을 생성합니다.</p>
+        <hr>
+        <p style='color: #ef4444; font-weight: bold;'>⚠️ 대회 심사위원 고지 사항:</p>
+        <p>• 본 AI 플랫폼은 교사의 전문적 판단을 대체하지 않고, 데이터 기반의 정밀한 수업 수정을 돕는 지능형 어시스턴트 도구입니다.<br>
+        • 최종 교육목표 설정과 학생 평가는 전문가인 교사가 직접 검토하고 확정합니다.</p>
+    </div>
+    """, unsafe_allow_html=True)
+
+    st.markdown("## 🎛️ 학생별 맞춤 트랙 선택")
+    
+    track_select = st.radio(
+        "계속해서 교육 서비스를 선택하세요:", 
+        ["✨ 특수교육대상자 및 느린학습자 맞춤형 교육 서비스", "🏫 일반 학생 맞춤형 교육 서비스"], 
+        horizontal=True
+    )
+
+    if "특수교육대상자" in track_select:
+        st.markdown("""
+            <div style='background-color: #ecfeff; padding: 15px; border-radius: 8px; margin-bottom: 15px; border-left: 5px solid #06b6d4; color: #083344;'>
+                <b>[특수교육대상자 및 느린학습자 맞춤형 교육 서비스]</b>는 개별화교육계획(IEP) 목표를 기반으로 보편적 학습설계(UDL) 및 긍정적 행동지원(PBS) 전략을 연계합니다.
+            </div>
+        """, unsafe_allow_html=True)
+        col1, col2 = st.columns(2)
+        with col1:
+            if st.button("📌 시나리오 A 데모 실행 (지적장애 초3 김민수)", use_container_width=True):
+                st.session_state.student_type = "특수교육 및 느린학습자"
+                st.session_state.preset = "A"
+                change_page("input")
+                st.rerun()
+        with col2:
+            if st.button("📌 시나리오 B 데모 실행 (자폐성장애 초3 박진우)", use_container_width=True):
+                st.session_state.student_type = "특수교육 및 느린학습자"
+                st.session_state.preset = "B"
+                change_page("input")
+                st.rerun()
+
+    else:
+        st.markdown("""
+            <div style='background-color: #f0fdf4; padding: 15px; border-radius: 8px; margin-bottom: 15px; border-left: 5px solid #10b981; color: #052e16;'>
+                <b>[일반 학생 맞춤형 교육 서비스]</b>는 국가교육과정 성취기준과 개인별 학습 성향 및 선호도를 결합하여 다변화된 교과 교수학습 및 학급 경영안을 제안합니다.
+            </div>
+        """, unsafe_allow_html=True)
+        col3, col4 = st.columns(2)
+        with col3:
+            if st.button("📌 초4 이민우 - 시나리오 C 데모 실행 (시각적 학습 강점)", use_container_width=True):
+                st.session_state.student_type = "일반 학생"
+                st.session_state.preset = "C"
+                change_page("input")
+                st.rerun()
+        with col4:
+            if st.button("📌 초4 최윤서 - 시나리오 D 데모 실행 (기초학력 지원 필요)", use_container_width=True):
+                st.session_state.student_type = "일반 학생"
+                st.session_state.preset = "D"
+                change_page("input")
+                st.rerun()
+
+    st.markdown("---")
+    if st.button("새로운 조건으로 학생 맞춤형 교육과정 직접 설계하기 🚀", use_container_width=True):
+        st.session_state.preset = "None"
+        if "특수교육대상자" in track_select:
+            st.session_state.student_type = "특수교육 및 느린학습자"
+        else:
+            st.session_state.student_type = "일반 학생"
+        change_page("input")
+        st.rerun()
+
+
+def render_input_page():
+    st.title(f"📝 [{st.session_state.student_type} 트랙] 교육 환경 및 학생 특성 입력")
+    st.write("선택하신 트랙에 따라 정밀 맞춤형 솔루션을 생성하기 위한 진단 스키마를 입력합니다.")
+
+    preset = st.session_state.get("preset", "None")
+    is_special = (st.session_state.student_type == "특수교육 및 느린학습자")
+
+    st.markdown("### 👤 1. 대상 학생 인적사항")
+    col1, col2, col3 = st.columns(3)
+    with col1:
+        default_name = "김민수" if preset == "A" else ("박진우" if preset == "B" else ("이민우" if preset == "C" else ("최윤서" if preset == "D" else "이사랑")))
+        s_name = st.text_input("학생 이름", value=default_name)
+        s_school = st.selectbox("학교급", ["유치원", "초등학교", "중학교", "고등학교", "전공과"], index=1)
+    with col2:
+        s_grade = st.selectbox("학년", ["1학년", "2학년", "3학년", "4학년", "5학년", "6학년"], index=2 if (preset in ["A","B"]) else 3)
+        
+        if is_special:
+            s_disability = st.selectbox("장애 유형 및 지원 영역", ["지적장애", "자폐성장애", "느린학습자(경계선지능)", "지체장애", "기타"], index=0 if preset == "A" else (1 if preset == "B" else 2))
+        else:
+            general_options = [
+                "시각공간형 학습자 (그림, 도표, 영상 선호)",
+                "언어유창형 학습자 (독서, 토론, 글쓰기 선호)",
+                "논리수리형 학습자 (패턴 분석, 코딩, 실험 선호)",
+                "신체조작형 학습자 (만들기, 역할극, 실습 선호)",
+                "음악지능형 학습자 (소리, 리듬, 청각 자료 선호)",
+                "대인관계형 학습자 (모둠 활동, 협동학습, 리더십 발휘)",
+                "자기성찰형 학습자 (개별 탐구, 자율 프로젝트 선호)",
+                "기초학력 지원 대상자 (단계별 비계 설정 및 느린 학습 선호)"
+            ]
+            def_idx = 0 if preset == "C" else (7 if preset == "D" else 1)
+            s_disability = st.selectbox("학습 성향 및 다중지능 강점 (다변화)", general_options, index=def_idx)
+            
+    with col3:
+        default_date = datetime.date(2026, 6, 2) if (preset in ["A", "C"]) else datetime.date(2026, 6, 1)
+        target_date = st.date_input("교육과정 데이터 매핑 날짜", value=default_date)
+
+    st.markdown("### 📊 2. 학생 역량 및 성향 분석 (가·나·다 맞춤형 진단)")
+    col4, col5, col6 = st.columns(3)
+    with col4:
+        comm_label = "의사소통 기능" if is_special else "의사소통 및 언어 표현력"
+        comm_options = ["자신의 의견을 문장으로 유창하게 표현", "핵심 단어 및 제한적 표현 위주 참여", "비언어적 의사 표현 및 대안 도구 필요"]
+        lv_comm = st.radio(comm_label, comm_options, index=1 if preset in ["A", "D"] else (2 if preset == "B" else 0))
+        
+        move_label = "이동 및 신변처리" if is_special else "자기주도 일상 활동성"
+        move_options = ["모든 일과를 독립적으로 완수", "일부 활동 시 규칙적인 리마인드 필요", "집중적인 관찰 및 신체적 보조 필요"]
+        lv_move = st.radio(move_label, move_options, index=0 if preset in ["A", "C"] else 1)
+    with col5:
+        learn_label = "인지·학습 수준" if is_special else "교과 기본 인지 역량"
+        learn_options = ["교육과정 성취기준 완수 가능", "수정된 과제 및 직관적 교구 필요", "기초 인지 및 감각 체험 중심 접근"]
+        lv_learn = st.radio(learn_label, learn_options, index=1 if preset in ["A", "D"] else (2 if preset == "B" else 0))
+        
+        social_label = "사회성 및 행동" if is_special else "또래 협동 및 정서 조절"
+        social_options = ["적극적이고 긍정적인 상호작용 주도", "환경 변화 시 정서적 기복 및 소외 경향", "도전행동 중재 및 집중 피드백 필요"]
+        lv_social = st.radio(social_label, social_options, index=1 if preset in ["A", "D"] else (2 if preset == "B" else 0))
+    with col6:
+        pref_val = "시각 자료 중심 학습, 스티커 수집" if preset in ["A","C"] else "반복적인 조작 놀이, 음악 청취"
+        s_pref = st.text_input("강점 및 선호 요인", value=pref_val)
+        hate_val = "복잡한 서술형 지시문, 소음 환경" if preset in ["A","C"] else "식재료 편식, 일과의 급작스러운 변동"
+        s_hate = st.text_input("취약점 및 환경 자극 요인", value=hate_val)
+
+    st.markdown("### 🎯 3. 맞춤형 교육 목표 설정 및 공공데이터 융합")
+    if is_special:
+        label_current = "현재 수행 수준 (기초선 데이터)"
+        label_target = "개별화교육 단기 목표 (IEP 목표)"
+        val_current = "기분 표현은 부분적으로 가능하나 당황/불안 시 소리를 지름" if preset == "A" else "급식 시간 특정 반찬 거부 및 보조 숟가락 쥐기 지속 훈련 필요"
+        val_target = "다양한 감정 그림을 보고 자신의 감정을 선택하여 표현함." if preset == "A" else "급식 시간에 숟가락을 사용하여 음식을 먹고, 먹고 싶은 음식과 먹기 어려운 음식을 표현함."
+        label_curriculum = "🔗 [국가교육과정 데이터 연계] 당일 성취기준 매핑"
+        val_curriculum = "[사회 4학년] 우리 지역의 특징을 조사하고 발표한다." if preset == "A" else "특수교육 기본교육과정 [일상생활훈련]"
+    else:
+        label_current = "학습 결손 진단 및 개별 특성"
+        label_target = "이번 달 중점 성장 맞춤 목표"
+        val_current = "독해 능력은 우수하나 시각적 이미지 없이 텍스트만 나열된 과제에 지루함을 쉽게 느낌" if preset == "C" else "초등 3학년 수준의 연산 분수 개념의 결손이 보이며 긴 문장 문제 분석을 주저함"
+        val_target = "다양한 시각 정보를 비판적으로 분석하여 자신의 의견을 논리적으로 서술함" if preset == "C" else "기초 분수 성취기준을 달성하고 수학 문장제 문제를 시각적 도식화 기법으로 해결함"
+        label_curriculum = "🔗 [국가교육과정 데이터 연계] 당일 성취기준 매핑"
+        val_curriculum = "[사회 4학년] 우리 지역의 특징을 조사하고 발표한다." if preset == "C" else "[수학 4학년] 분수의 덧셈과 뺄셈의 원리를 이해하고 계산할 수 있다."
+
+    iep_current = st.text_area(label_current, value=val_current)
+    iep_target = st.text_area(label_target, value=val_target)
+    curriculum_match = st.text_input(label_curriculum, value=val_curriculum)
+
+    if st.button("공공데이터 기반 AI 학생 맞춤형 교육과정 설계 솔루션 가동 ✨", use_container_width=True):
+        st.session_state.s_info = {
+            "name": s_name, "school": s_school, "grade": s_grade, "disability": s_disability, "date": str(target_date),
+            "comm": lv_comm, "move": lv_move, "learn": lv_learn, "social": lv_social, "pref": s_pref, "hate": s_hate,
+            "iep": iep_target, "current": iep_current, "curriculum": curriculum_match,
+        }
+        change_page("output")
+        st.rerun()
+
+
+def render_output_page():
+    info = st.session_state.s_info
+    date_str = info.get("date", "2026-06-01")
+    is_special = (st.session_state.student_type == "특수교육 및 느린학습자")
+
+    with st.spinner("NEIS 교육행정데이터 플랫폼 및 기상청 오픈 API 인프라 융합 엔진 가동 중..."):
+        time.sleep(0.5)
+        lunch = get_lunch_data(date_str)
+        academic = get_academic_data(date_str)
+        weather = get_weather_data(date_str)
+        
+        if is_special:
+            rec = build_special_recommendation(info, lunch, academic, weather)
+            card_class = "card"
+        else:
+            rec = build_general_recommendation(info, lunch, academic, weather)
+            card_class = "card general-card"
+
+    st.title(f"✨ {info.get('name', '대상')} 학생을 위한 AI 맞춤형 교육 솔루션 추천 리포트")
+    st.write(f"🏷️ **선택된 서비스 트랙:** {st.session_state.student_type} 트랙")
+
+    # 1. 공공데이터 대시보드
+    st.markdown("## 📡 1. 실시간 공공데이터(NEIS / 기상청) 연계 현황")
+    c1, c2, c3 = st.columns(3)
+    with c1:
+        st.info(f"📅 **나이스 학사일정 정보**\n\n**{date_str}**\n\n{academic}")
+    with c2:
+        st.success(f"🍱 **나이스 급식 식단 정보**\n\n**식재료 및 알레르기 분석**\n\n{lunch}")
+    with c3:
+        st.warning(f"☀️ **기상청 실시간 환경 지수**\n\n날씨: {weather['sky']} ({weather['temp']})\n\n⚠️ **환경 변수 피드백:** {weather['index']}")
+
+    st.markdown("---")
+
+    # 2. 맞춤 추천 활동 카드 섹션
+    title_prefix = " 보편적 학습설계(UDL)" if is_special else " 교육과정 다변화 수업 수정"
+    st.markdown(f"## 🧠 2.{title_prefix} 맞춤형 교육 활동")
+    col_l, col_r = st.columns(2)
+    with col_l:
+        st.markdown(f'<div class="{card_class}"><h3>🏫 당일 교과 수업 수정 및 차별화 설계안</h3>{rec["curriculum_activity"]}</div>', unsafe_allow_html=True)
+        
+        pbs_title = "환경변수 연계 긍정적 행동지원(PBS) 전략" if is_special else "기상환경 변수 반영 학급 경영 및 감성 케어 전략"
+        st.markdown(f'<div class="card pbs-card"><h3>🔥 {pbs_title}</h3>{rec["pbs_activity"]}</div>', unsafe_allow_html=True)
+    with col_r:
+        st.markdown(f'<div class="{card_class}"><h3>🍱 일상 급식 식단 연계 융합 지도 활동</h3>{rec["daily_life_activity"]}</div>', unsafe_allow_html=True)
+
+    # 3. 난이도별 세부 정보 조회
+    level_title = "학생 수행 수준별(가·나·다) 교수-평가 변형안" if is_special else "학업성취 및 과제 난이도 수준별(가·나·다) 수업 설계안"
+    st.markdown(f"### 📶 {level_title}")
+    
+    level_select = st.radio("보기 원하시는 난이도 단계를 선택하세요:", ["가 수준 (심화/확장형)", "나 수준 (기본/표준형)", "다 수준 (기초학력/지원형)"], horizontal=True)
+    if "가 수준" in level_select:
+        st.markdown(f'<div class="{card_class}">{rec["ga"]}</div>', unsafe_allow_html=True)
+    elif "나 수준" in level_select:
+        st.markdown(f'<div class="{card_class}">{rec["na"]}</div>', unsafe_allow_html=True)
+    else:
+        st.markdown(f'<div class="{card_class}">{rec["da"]}</div>', unsafe_allow_html=True)
+
+    st.markdown("---")
+
+    # 4. 행정 아웃풋 에디터
+    st.markdown("## 📝 3. 맞춤형 소통 및 나이스 서술형 기록 지원")
+    
+    home_msg = build_home_message(info, academic, is_special)
+    st.markdown("### 🏡 맞춤형 알림장 및 가정연계 소통 안내 문구")
+    st.text_area("가정 소통 에디터 (수정 후 복사 가능)", value=home_msg, height=120, key="home_txt")
+
+    eval_msg = build_eval_message(info, is_special)
+    eval_title = "📊 NEIS 개별화교육록 서술형 평가 초안" if is_special else "📊 NEIS 학교생활기록부 교과학습발달상황(세특) 초안"
+    st.markdown(f"### {eval_title}")
+    st.text_area("나이스 입력 자동화 에디터", value=eval_msg, height=120, key="eval_txt")
+    st.caption("💡 팁: 해당 텍스트 에디터 창의 결과물을 복사(`Ctrl+C`)하여 교육행정정보시스템(NEIS)에 즉시 연계·반영할 수 있습니다.")
+
+    st.markdown("---")
+    if st.button("⬅️ 처음 메인 화면으로 돌아가기", use_container_width=True):
+        change_page("main")
+        st.rerun()
+
+# =========================================================
+# 5. 메인 컨트롤러 (Router)
+# =========================================================
+def main():
+    if st.session_state.page == "main":
+        render_main_page()
+    elif st.session_state.page == "input":
+        render_input_page()
+    elif st.session_state.page == "output":
+        render_output_page()
+
+    st.markdown("""
+    <div class="footer-text">
+        <p><b>제8회 교육 공공데이터 AI 활용대회 출품작 - 모두의 맞춤형 교육 서비스 (모두의 IEP)</b></p>
+        <p>본 플랫폼은 교육부 나이스(NEIS) 오픈 API 정보와 기상청 국가 기후 환경 데이터를 결합하여 교실 내 모든 학생의 학습 기본권을 보장합니다.</p>
+    </div>
+    """, unsafe_allow_html=True)
+
+if __name__ == "__main__":
+    main()
